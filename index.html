@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🎲 Dice</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500&display=swap');
+
+    /* ── Reset ── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── Layout ── */
+    body {
+      font-family: 'DM Sans', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      background: #07040f;
+    }
+
+    /* ── Background canvas (sits behind everything) ── */
+    #bgCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+    }
+
+    /* ── "Click to roll" hint ── */
+    .hint {
+      position: fixed;
+      bottom: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.75rem;
+      font-weight: 400;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.6);
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 10;
+      animation: hintPulse 3.5s ease-in-out 1.2s infinite;
+      transition: opacity 1.4s ease;
+    }
+    .hint.hidden {
+      opacity: 0 !important;
+      animation: none;
+    }
+    @keyframes hintPulse {
+      0%, 100% { opacity: 0.35; }
+      50%       { opacity: 0.7;  }
+    }
+
+    /* ── 3D scene container ── */
+    .scene {
+      position: relative;
+      width: 140px;
+      height: 140px;
+      perspective: 560px;
+      cursor: pointer;
+      z-index: 1;
+    }
+
+    /* ── Cube ── */
+    .cube {
+      width: 140px;
+      height: 140px;
+      position: relative;
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+
+    /* ── Faces — positions set via CSS, colors set via JS ── */
+    .face {
+      position: absolute;
+      inset: 0;
+      border-radius: 22px;
+      display: grid;
+      padding: 20px;
+    }
+    .face-front  { transform: translateZ(70px);                }
+    .face-back   { transform: rotateY(180deg)  translateZ(70px); }
+    .face-right  { transform: rotateY(90deg)   translateZ(70px); }
+    .face-left   { transform: rotateY(-90deg)  translateZ(70px); }
+    .face-top    { transform: rotateX(90deg)   translateZ(70px); }
+    .face-bottom { transform: rotateX(-90deg)  translateZ(70px); }
+
+    /* ── Dots — color set via JS ── */
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      justify-self: center;
+      align-self: center;
+    }
+
+    /* Dot grid layouts per face value */
+    .dots-1 { place-items: center; }
+    .dots-1 .dot { width: 18px; height: 18px; }
+
+    .dots-2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+    .dots-2 .dot:nth-child(1) { grid-column: 1; grid-row: 1; }
+    .dots-2 .dot:nth-child(2) { grid-column: 2; grid-row: 2; }
+
+    .dots-3 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); }
+    .dots-3 .dot:nth-child(1) { grid-column: 1; grid-row: 1; }
+    .dots-3 .dot:nth-child(2) { grid-column: 2; grid-row: 2; }
+    .dots-3 .dot:nth-child(3) { grid-column: 3; grid-row: 3; }
+
+    .dots-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+
+    .dots-5 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); }
+    .dots-5 .dot:nth-child(1) { grid-column: 1; grid-row: 1; }
+    .dots-5 .dot:nth-child(2) { grid-column: 3; grid-row: 1; }
+    .dots-5 .dot:nth-child(3) { grid-column: 2; grid-row: 2; }
+    .dots-5 .dot:nth-child(4) { grid-column: 1; grid-row: 3; }
+    .dots-5 .dot:nth-child(5) { grid-column: 3; grid-row: 3; }
+
+    .dots-6 { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, 1fr); }
+
+    /* ── Roll result ── */
+    .result {
+      font-size: 1rem;
+      font-weight: 400;
+      color: rgba(255, 255, 255, 0.45);
+      letter-spacing: 0.04em;
+      min-height: 1.5em;
+      text-align: center;
+      margin-top: 32px;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.4s ease, transform 0.4s ease;
+      position: relative;
+      z-index: 1;
+    }
+    .result.show  { opacity: 1; transform: translateY(0); }
+    .result strong { color: rgba(255, 255, 255, 0.9); font-weight: 500; font-size: 1.15rem; }
+
+    /* ── Spark particles ── */
+    .sparks {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      pointer-events: none;
+      z-index: 20;
+    }
+    .spark {
+      position: absolute;
+      border-radius: 50%;
+      opacity: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <canvas id="bgCanvas"></canvas>
+  <div class="hint" id="hint">click to roll</div>
+
+  <div class="scene" id="scene">
+    <div class="cube" id="cube">
+      <div class="face face-front"  id="face-front"></div>
+      <div class="face face-back"   id="face-back"></div>
+      <div class="face face-right"  id="face-right"></div>
+      <div class="face face-left"   id="face-left"></div>
+      <div class="face face-top"    id="face-top"></div>
+      <div class="face face-bottom" id="face-bottom"></div>
+    </div>
+  </div>
+
+  <div class="result" id="result">rolled a <strong id="resultNum">–</strong></div>
+  <div class="sparks" id="sparks"></div>
+
+<script>
+'use strict';
+
+// ═══════════════════════════════════════════════════════════════
+// CONSTANTS
+// ═══════════════════════════════════════════════════════════════
+
+// Slow-drifting background blobs — each has its own phase/speed/hue offset
+const BLOBS = [
+  { px: 0.0, py: 0.0, r: 0.85, spx: 0.000008, spy: 0.000006, hOff:   0, s: 70, l: 28 },
+  { px: 1.8, py: 1.1, r: 0.72, spx: 0.000005, spy: 0.000009, hOff:  30, s: 65, l: 22 },
+  { px: 3.2, py: 2.0, r: 0.68, spx: 0.000007, spy: 0.000004, hOff: -25, s: 75, l: 20 },
+  { px: 0.5, py: 2.8, r: 0.58, spx: 0.000009, spy: 0.000007, hOff:  15, s: 60, l: 25 },
+];
+
+// Face order matches HTML; lightness values preserve 3D depth illusion
+const FACE_IDS = ['face-front', 'face-back', 'face-right', 'face-left', 'face-top', 'face-bottom'];
+const FACE_L   = [52, 28, 34, 34, 44, 20]; // lightness per face
+const FACE_S   = 45;                        // shared saturation
+
+// Standard die: front=1, back=6, right=2, left=5, top=3, bottom=4
+// These rotations bring each value face-forward
+const FACE_VALUES  = { front: 1, back: 6, right: 2, left: 5, top: 3, bottom: 4 };
+const ROLL_TARGETS = {
+  1: { rx: -22, ry:   0 },
+  2: { rx: -22, ry: -90 },
+  3: { rx: -90, ry:   0 },
+  4: { rx:  90, ry:   0 },
+  5: { rx: -22, ry:  90 },
+  6: { rx:  22, ry: 180 },
+};
+
+// Bounce animation: parabolic segments [tStart, tEnd, peakFraction]
+// Each segment is a smooth parabola from 0 → peak → 0, no discontinuities
+const BOUNCE_SEGMENTS = [
+  [0.00, 0.18, 1.000], // big throw
+  [0.18, 0.34, 0.620], // 1st bounce
+  [0.34, 0.47, 0.380], // 2nd
+  [0.47, 0.57, 0.220], // 3rd
+  [0.57, 0.65, 0.130], // 4th
+  [0.65, 0.72, 0.075], // 5th
+  [0.72, 0.78, 0.042], // 6th
+  [0.78, 0.83, 0.022], // 7th
+  [0.83, 0.88, 0.010], // 8th
+  [0.88, 0.92, 0.004], // 9th (micro)
+  [0.92, 0.96, 0.001], // 10th (dust)
+  [0.96, 1.00, 0.000], // settle
+];
+const BOUNCE_PEAK_PX = 125; // max upward travel in pixels
+const ROLL_DURATION  = 2000; // ms
+const ROT_END        = 0.68; // rotation locks at this fraction of roll duration
+
+// Idle micro-movement: summed sine waves at non-harmonic frequencies
+const IDLE = {
+  floatAmp:  3.5,  floatFreq:  0.00055,
+  rockXAmp:  1.8,  rockXFreq:  0.00038,
+  rockYAmp:  2.2,  rockYFreq:  0.00029,
+  wob1Amp:   0.9,  wob1Freq:   0.00071,
+  wob2Amp:   1.1,  wob2Freq:   0.00047,
+};
+const IDLE_BLEND_MS = 700; // ms to blend idle back in after rolling
+
+// Mouse tilt
+const MOUSE_MAX_TILT = 8;    // degrees
+const MOUSE_LERP     = 0.08;
+const GLOW_LERP      = 0.07;
+
+// Spark colours
+const SPARK_COLORS = ['#c084fc', '#a855f7', '#9333ea', '#d8b4fe', '#e879f9', '#ffffff', '#7c3aed'];
+
+
+// ═══════════════════════════════════════════════════════════════
+// MATH UTILITIES
+// ═══════════════════════════════════════════════════════════════
+
+const lerp     = (a, b, t) => a + (b - a) * t;
+const clamp    = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const easeInOut = t => t < 0.5 ? 2*t*t : -1 + (4 - 2*t) * t;
+const easeOut3  = t => 1 - Math.pow(1 - t, 3);
+const sinWave   = (ts, freq, phase = 0) => Math.sin(ts * freq * Math.PI * 2 + phase);
+
+// Shared hue: slowly oscillates within purple/pink range (~260–300°)
+const globalHue = ts => 280 + Math.sin(ts * 0.00035) * 20;
+
+// Convert HSL to RGB array (needed for canvas gradient colours)
+function hslToRgb(h, s, l) {
+  h /= 360; s /= 100; l /= 100;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const ch = (t) => {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1/6) return p + (q - p) * 6 * t;
+    if (t < 1/2) return q;
+    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+    return p;
+  };
+  return [Math.round(ch(h + 1/3) * 255), Math.round(ch(h) * 255), Math.round(ch(h - 1/3) * 255)];
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// DOM REFERENCES
+// ═══════════════════════════════════════════════════════════════
+
+const bgCanvas  = document.getElementById('bgCanvas');
+const bgCtx     = bgCanvas.getContext('2d');
+const cube      = document.getElementById('cube');
+const scene     = document.getElementById('scene');
+const resultEl  = document.getElementById('result');
+const resultNum = document.getElementById('resultNum');
+const sparksEl  = document.getElementById('sparks');
+const hintEl    = document.getElementById('hint');
+const faceEls   = FACE_IDS.map(id => document.getElementById(id));
+
+
+// ═══════════════════════════════════════════════════════════════
+// BACKGROUND
+// ═══════════════════════════════════════════════════════════════
+
+function resizeCanvas() {
+  bgCanvas.width  = window.innerWidth;
+  bgCanvas.height = window.innerHeight;
+}
+
+function drawBackground(ts) {
+  const W = bgCanvas.width, H = bgCanvas.height;
+  const baseHue = globalHue(ts);
+
+  bgCtx.clearRect(0, 0, W, H);
+  bgCtx.fillStyle = '#07040f';
+  bgCtx.fillRect(0, 0, W, H);
+
+  bgCtx.globalCompositeOperation = 'screen';
+  for (const b of BLOBS) {
+    const x = (Math.sin(ts * b.spx + b.px) * 0.5 + 0.5) * W;
+    const y = (Math.cos(ts * b.spy + b.py) * 0.5 + 0.5) * H;
+    const r = Math.min(W, H) * b.r;
+    const [cr, cg, cb] = hslToRgb((baseHue + b.hOff + 360) % 360, b.s, b.l);
+    const grad = bgCtx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0,    `rgba(${cr},${cg},${cb},0.9)`);
+    grad.addColorStop(0.45, `rgba(${cr},${cg},${cb},0.3)`);
+    grad.addColorStop(1,    `rgba(${cr},${cg},${cb},0)`);
+    bgCtx.fillStyle = grad;
+    bgCtx.fillRect(0, 0, W, H);
+  }
+
+  // Vignette
+  bgCtx.globalCompositeOperation = 'source-over';
+  const vig = bgCtx.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W, H) * 0.75);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.55)');
+  bgCtx.fillStyle = vig;
+  bgCtx.fillRect(0, 0, W, H);
+}
+
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+
+// ═══════════════════════════════════════════════════════════════
+// DICE SETUP — build dot elements for each face
+// ═══════════════════════════════════════════════════════════════
+
+function buildDots(count) {
+  const wrap = document.createElement('div');
+  wrap.className = `dots-${count}`;
+  wrap.style.cssText = 'width:100%;height:100%;display:grid;';
+  for (let i = 0; i < count; i++) {
+    const dot = document.createElement('div');
+    dot.className = 'dot';
+    wrap.appendChild(dot);
+  }
+  return wrap;
+}
+
+Object.entries(FACE_VALUES).forEach(([face, value]) =>
+  document.getElementById('face-' + face).appendChild(buildDots(value))
+);
+
+
+// ═══════════════════════════════════════════════════════════════
+// DICE COLORS — all faces share one hue, depth via lightness
+// ═══════════════════════════════════════════════════════════════
+
+function updateDiceColors(ts) {
+  const hue = globalHue(ts);
+  faceEls.forEach((el, i) => {
+    el.style.background = `hsl(${hue},${FACE_S}%,${FACE_L[i]}%)`;
+    const dotColor = `hsl(${hue},${FACE_S + 15}%,${Math.min(FACE_L[i] + 32, 82)}%)`;
+    el.querySelectorAll('.dot').forEach(d => d.style.background = dotColor);
+  });
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// DICE TRANSFORM
+// ═══════════════════════════════════════════════════════════════
+
+function applyTransform(rx, ry, upPx, scale) {
+  cube.style.transform =
+    `translateY(${-upPx}px) scale(${scale}) rotateX(${rx}deg) rotateY(${ry}deg)`;
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// IDLE MOVEMENT — organic micro-drift via summed sine waves
+// ═══════════════════════════════════════════════════════════════
+
+function getIdleState(ts) {
+  const upPx = IDLE.floatAmp * (sinWave(ts, IDLE.floatFreq) * 0.5 + 0.5)
+             + IDLE.wob1Amp  *  sinWave(ts, IDLE.wob1Freq);
+  const dRX  = IDLE.rockXAmp * sinWave(ts, IDLE.rockXFreq)
+             + IDLE.wob2Amp  * sinWave(ts, IDLE.wob2Freq, 1.3);
+  const dRY  = IDLE.rockYAmp * sinWave(ts, IDLE.rockYFreq, 0.8);
+  return { upPx: Math.max(0, upPx), dRX, dRY };
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// MOUSE TILT & HOVER GLOW
+// ═══════════════════════════════════════════════════════════════
+
+let mouseX = 0.5, mouseY = 0.5; // normalised viewport position
+let tiltRX = 0, tiltRY = 0;     // smoothly lerped tilt deltas
+let hovered = false;
+let glowAmt = 0;                 // 0→1, lerped each frame
+
+window.addEventListener('mousemove', e => {
+  mouseX = e.clientX / window.innerWidth;
+  mouseY = e.clientY / window.innerHeight;
+});
+scene.addEventListener('mouseenter', () => hovered = true);
+scene.addEventListener('mouseleave', () => hovered = false);
+
+function updateMouseTilt(ts) {
+  tiltRX = lerp(tiltRX, -(mouseY - 0.5) * 2 * MOUSE_MAX_TILT, MOUSE_LERP);
+  tiltRY = lerp(tiltRY,  (mouseX - 0.5) * 2 * MOUSE_MAX_TILT, MOUSE_LERP);
+
+  glowAmt = lerp(glowAmt, hovered ? 1 : 0, GLOW_LERP);
+
+  if (glowAmt > 0.004) {
+    const hue  = globalHue(ts);
+    const alpha = glowAmt * 0.42;
+    const blur  = Math.round(glowAmt * 32);
+    scene.style.filter = `drop-shadow(0 0 ${blur}px hsla(${hue},82%,76%,${alpha}))`;
+  } else {
+    scene.style.filter = 'none';
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// BOUNCE PHYSICS
+// ═══════════════════════════════════════════════════════════════
+
+// Returns upward offset in px for roll progress t ∈ [0,1].
+// Each segment is a clean parabola that starts and ends at 0.
+function getBounceHeight(t) {
+  for (const [s, e, h] of BOUNCE_SEGMENTS) {
+    if (t <= e) {
+      const u = (t - s) / (e - s);
+      return h * 4 * u * (1 - u) * BOUNCE_PEAK_PX;
+    }
+  }
+  return 0;
+}
+
+// Squash-and-stretch scale applied after rotation locks in (tp = local progress 0→1)
+function getPopScale(tp) {
+  if (tp < 0.12) return 1 - Math.sin((tp / 0.12) * Math.PI) * 0.13;         // impact squash
+  if (tp < 0.35) return 1 + Math.sin(((tp - 0.12) / 0.23) * Math.PI) * 0.09; // spring overshoot
+  if (tp < 0.55) return 1 - Math.sin(((tp - 0.35) / 0.20) * Math.PI) * 0.03; // settle dip
+  return 1;
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// SPARKS
+// ═══════════════════════════════════════════════════════════════
+
+function spawnSparks() {
+  sparksEl.innerHTML = '';
+
+  for (let i = 0; i < 28; i++) {
+    const angle = (i / 28) * Math.PI * 2 + Math.random() * 0.3;
+    const dist  = 70 + Math.random() * 90;
+    const tx    = Math.cos(angle) * dist;
+    const ty    = Math.sin(angle) * dist;
+    const size  = 4 + Math.random() * 8;
+    const col   = SPARK_COLORS[i % SPARK_COLORS.length];
+
+    const el = document.createElement('div');
+    el.className = 'spark';
+    el.style.cssText = `width:${size}px;height:${size}px;background:${col};box-shadow:0 0 8px 2px ${col}`;
+    sparksEl.appendChild(el);
+
+    const t0  = performance.now();
+    const dur = 600 + Math.random() * 350;
+
+    (function animateSpark(now) {
+      const p    = Math.min((now - t0) / dur, 1);
+      const ease = 1 - Math.pow(1 - p, 2.5);
+      el.style.transform = `translate(${tx * ease - size / 2}px, ${ty * ease - size / 2}px)`;
+      el.style.opacity   = p < 0.25 ? p / 0.25 : 1 - (p - 0.25) / 0.75;
+      if (p < 1) requestAnimationFrame(animateSpark); else el.remove();
+    })(t0);
+  }
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// ANIMATION STATE
+// ═══════════════════════════════════════════════════════════════
+
+let animId         = null;
+let rolling        = false;
+let curRX          = -22, curRY = 0; // current resting orientation
+let idleBlend      = 1;              // 0 = suppressed, 1 = fully active
+let idleBlendStart = null;           // timestamp idle blend began
+
+
+// ═══════════════════════════════════════════════════════════════
+// MASTER LOOP — runs every frame when idle
+// ═══════════════════════════════════════════════════════════════
+
+function masterLoop(ts) {
+  drawBackground(ts);
+  updateDiceColors(ts);
+  updateMouseTilt(ts);
+
+  idleBlend = idleBlendStart !== null
+    ? clamp(easeOut3((ts - idleBlendStart) / IDLE_BLEND_MS), 0, 1)
+    : 1;
+
+  const { upPx, dRX, dRY } = getIdleState(ts);
+  applyTransform(
+    curRX + dRX * idleBlend + tiltRX,
+    curRY + dRY * idleBlend + tiltRY,
+    upPx * idleBlend,
+    1
+  );
+
+  animId = requestAnimationFrame(masterLoop);
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// ROLL
+// ═══════════════════════════════════════════════════════════════
+
+function roll() {
+  if (rolling) return;
+  rolling = true;
+  resultEl.classList.remove('show');
+  cancelAnimationFrame(animId);
+  idleBlendStart = null; // reset so blend doesn't carry stale timestamp
+
+  const value   = Math.floor(Math.random() * 6) + 1;
+  const target  = ROLL_TARGETS[value];
+  const spinDir = Math.random() > 0.5 ? 1 : -1;
+  const startRX = curRX, startRY = curRY;
+  const destRX  = startRX + spinDir * 360 + (target.rx - startRX);
+  const destRY  = startRY + spinDir * 360 + (target.ry - startRY);
+
+  let startTime    = null;
+  let sparksFired  = false;
+
+  function rollFrame(ts) {
+    drawBackground(ts);
+    updateDiceColors(ts);
+    updateMouseTilt(ts);
+
+    if (!startTime) startTime = ts;
+    const t   = Math.min((ts - startTime) / ROLL_DURATION, 1);
+    const tRot = Math.min(t / ROT_END, 1); // rotation locks at ROT_END
+    const up  = getBounceHeight(t);
+
+    // Scale = bounce stretch + pop squash-stretch (active after rotation locks)
+    const bounceScale = 1 + (up / BOUNCE_PEAK_PX) * 0.05;
+    const popScale    = t >= ROT_END ? getPopScale((t - ROT_END) / (1 - ROT_END)) : 1;
+
+    applyTransform(
+      lerp(startRX, destRX, easeInOut(tRot)),
+      lerp(startRY, destRY, easeInOut(tRot)),
+      up,
+      bounceScale * popScale
+    );
+
+    // Reveal result + sparks exactly when rotation locks
+    if (!sparksFired && t >= ROT_END) {
+      sparksFired = true;
+      resultNum.textContent = value;
+      resultEl.classList.add('show');
+      hintEl.classList.add('hidden');
+      spawnSparks();
+    }
+
+    if (t < 1) {
+      animId = requestAnimationFrame(rollFrame);
+    } else {
+      // Snap to exact target, then smoothly blend idle back in
+      curRX = target.rx;
+      curRY = target.ry;
+      applyTransform(curRX, curRY, 0, 1);
+      rolling = false;
+      idleBlend = 0;
+      animId = requestAnimationFrame(ts => {
+        idleBlendStart = ts;
+        masterLoop(ts);
+      });
+    }
+  }
+
+  animId = requestAnimationFrame(rollFrame);
+}
+
+scene.addEventListener('click', roll);
+
+
+// ═══════════════════════════════════════════════════════════════
+// START
+// ═══════════════════════════════════════════════════════════════
+
+animId = requestAnimationFrame(masterLoop);
+</script>
+</body>
+</html>
